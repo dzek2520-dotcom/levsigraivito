@@ -1,0 +1,9 @@
+const http=require('http'),fs=require('fs'),path=require('path'),WebSocket=require('ws');
+const port=process.env.PORT||10000,file=path.join(__dirname,'index.html');
+let scene=null;const clients=new Set(),latest=new Map();
+const server=http.createServer((req,res)=>{if(req.url==='/health'){res.writeHead(200,{'content-type':'application/json'});return res.end(JSON.stringify({ok:true,players:clients.size,snapshots:latest.size}));}if(req.url==='/'||req.url==='/index.html'){res.writeHead(200,{'content-type':'text/html; charset=utf-8'});return fs.createReadStream(file).pipe(res)}res.writeHead(404);res.end('Not found')});
+const wss=new WebSocket.Server({server,path:'/ws'});
+function send(ws,m){if(ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify(m))}
+function broadcast(m,except){for(const c of clients)if(c!==except)send(c,m)}
+wss.on('connection',ws=>{clients.add(ws);ws.id='';ws.name='Игрок';send(ws,{type:'welcome',count:clients.size,scene,runtimes:[...latest.values()]});broadcast({type:'presence',count:clients.size});ws.on('message',raw=>{let m;try{m=JSON.parse(raw)}catch{return}if(m.type==='hello'){ws.id=String(m.id||'');ws.name=String(m.name||'Игрок').slice(0,40);return}if(m.type==='scene'&&m.scene){scene=m.scene;broadcast({...m,from:ws.id},ws);return}if(m.type==='runtime'){const packet={...m,from:ws.id,name:ws.name};latest.set(ws.id,packet);broadcast(packet,ws);return}if(m.type==='chat'){broadcast({...m,from:ws.id,name:ws.name},ws)}});ws.on('close',()=>{clients.delete(ws);latest.delete(ws.id);broadcast({type:'leave',id:ws.id,count:clients.size});broadcast({type:'presence',count:clients.size})})});
+server.listen(port,()=>console.log(`BlockForge full-sync server listening on ${port}`));
